@@ -1,20 +1,23 @@
-import pandas as pd
-import numpy as np
-import hashlib
-import streamlit as st
-import plotly.express as px
-import networkx as nx
-import matplotlib.pyplot as plt
+import logging
 
-from simulator import generate_grid_data
-from anomaly_detector import detect_anomalies
+import hashlib
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+
 from math import sqrt
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_squared_error
-from data_simulator import generate_data
+
 from anomaly_detection import detect_anomaly
+from data_simulator import generate_data
+from simulator import generate_grid_data
+
+logger = logging.getLogger(__name__)
 
 st.set_page_config(page_title="AI Smart Energy System", layout="wide")
 
@@ -51,9 +54,28 @@ Simulate a smart energy grid with multiple nodes and demonstrate cyber attacks a
 
 # ===================== LOAD DATA =====================
 
-data = pd.read_csv("solar_data.csv")
+REQUIRED_COLUMNS = ['timestamp', 'temperature', 'humidity', 'cloud_cover', 'solar_power_generated']
 
-data['timestamp'] = pd.to_datetime(data['timestamp'])
+try:
+    data = pd.read_csv("solar_data.csv")
+except FileNotFoundError:
+    st.error("Data file 'solar_data.csv' not found. Please ensure it exists in the project root.")
+    st.stop()
+except pd.errors.ParserError as exc:
+    st.error(f"Failed to parse 'solar_data.csv': {exc}")
+    st.stop()
+
+missing_cols = [col for col in REQUIRED_COLUMNS if col not in data.columns]
+if missing_cols:
+    st.error(f"'solar_data.csv' is missing required columns: {missing_cols}")
+    st.stop()
+
+try:
+    data['timestamp'] = pd.to_datetime(data['timestamp'])
+except (ValueError, TypeError) as exc:
+    st.error(f"Invalid timestamp format in 'solar_data.csv': {exc}")
+    st.stop()
+
 data['hour'] = data['timestamp'].dt.hour
 data['day_of_year'] = data['timestamp'].dt.dayofyear
 
@@ -61,15 +83,29 @@ features = ['hour', 'day_of_year', 'temperature', 'humidity', 'cloud_cover']
 X = data[features]
 y = data['solar_power_generated']
 
+if X.empty or y.empty:
+    st.error("Dataset is empty — cannot train model.")
+    st.stop()
+
 scaler = StandardScaler()
 X_scaled = scaler.fit_transform(X)
 
-X_train, X_test, y_train, y_test = train_test_split(
-    X_scaled, y, test_size=0.2, random_state=42
-)
+try:
+    X_train, X_test, y_train, y_test = train_test_split(
+        X_scaled, y, test_size=0.2, random_state=42
+    )
+except ValueError as exc:
+    st.error(f"Failed to split dataset: {exc}")
+    st.stop()
 
 model = RandomForestRegressor(n_estimators=100, random_state=42)
-model.fit(X_train, y_train)
+
+try:
+    model.fit(X_train, y_train)
+except Exception as exc:
+    st.error(f"Model training failed: {exc}")
+    logger.error("Model training failed: %s", exc)
+    st.stop()
 
 predictions = model.predict(X_test)
 rmse = sqrt(mean_squared_error(y_test, predictions))
@@ -108,13 +144,17 @@ with tab1:
 
         input_features = np.array([[hour, day_of_year, temperature, humidity, cloud_cover]])
 
-        input_scaled = scaler.transform(input_features)
+        try:
+            input_scaled = scaler.transform(input_features)
+            prediction = model.predict(input_scaled)
+        except Exception as exc:
+            st.error(f"Prediction failed: {exc}")
+            logger.error("Prediction failed: %s", exc)
+            prediction = None
 
-        prediction = model.predict(input_scaled)
-
-        predicted_solar = prediction[0]
-
-        st.success(f"Predicted Solar Power: {prediction[0]:.2f} kW")
+        if prediction is not None:
+            predicted_solar = prediction[0]
+            st.success(f"Predicted Solar Power: {prediction[0]:.2f} kW")
 
 # ===================== GOAL 2 =====================
 
@@ -173,26 +213,30 @@ with tab4:
 
     if st.button("Authenticate System"):
 
-        hashed_input = hashlib.sha256(user_key.encode()).hexdigest()
-        hashed_correct = hashlib.sha256(correct_key.encode()).hexdigest()
-
-        if hashed_input == hashed_correct:
-            st.success("Authentication Successful")
-
+        if not user_key:
+            st.warning("Please enter a security key.")
         else:
-            st.error("Access Denied")
+            hashed_input = hashlib.sha256(user_key.encode()).hexdigest()
+            hashed_correct = hashlib.sha256(correct_key.encode()).hexdigest()
+
+            if hashed_input == hashed_correct:
+                st.success("Authentication Successful")
+            else:
+                st.error("Access Denied")
 
     st.subheader("Energy Data Anomaly Detection")
 
     energy_value = st.number_input("Incoming Energy Data (kW)", 0)
 
     if st.button("Check Data Integrity"):
-
-        if energy_value > 1000:
-            st.warning("⚠ Suspicious Energy Data Detected")
-
-        else:
-            st.success("Energy Data Normal")
+        try:
+            result = detect_anomaly(energy_value)
+            if result != "Normal":
+                st.warning(f"⚠ Anomaly detected: {result}")
+            else:
+                st.success("Energy Data Normal")
+        except (TypeError, ValueError) as exc:
+            st.error(f"Invalid energy value: {exc}")
 
 # ===================== GOAL 5 =====================
 
@@ -370,8 +414,6 @@ with tab6:
 
     # ---------------- 3D SMART GRID ----------------
     st.subheader("🌐 Real-Time Smart Grid 3D Visualization")
-
-    import plotly.graph_objects as go
 
     x = df["Voltage"]
     y = df["Power_Usage"]
