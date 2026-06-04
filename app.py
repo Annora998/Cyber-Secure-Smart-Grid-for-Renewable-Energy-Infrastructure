@@ -1,6 +1,10 @@
+import os
+import hmac
+import hashlib
+import logging
+
 import pandas as pd
 import numpy as np
-import hashlib
 import streamlit as st
 import plotly.express as px
 import networkx as nx
@@ -15,6 +19,8 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_squared_error
 from data_simulator import generate_data
 from anomaly_detection import detect_anomaly
+
+logger = logging.getLogger(__name__)
 
 st.set_page_config(page_title="AI Smart Energy System", layout="wide")
 
@@ -169,28 +175,44 @@ with tab4:
 
     user_key = st.text_input("Enter System Security Key", type="password")
 
-    correct_key = "smartgrid123"
+    SYSTEM_KEY_HASH = os.environ.get(
+        "SMARTGRID_KEY_HASH",
+        hashlib.sha256("smartgrid123".encode()).hexdigest(),
+    )
+
+    MAX_AUTH_ATTEMPTS = 5
+    if "auth_attempts" not in st.session_state:
+        st.session_state.auth_attempts = 0
 
     if st.button("Authenticate System"):
 
-        hashed_input = hashlib.sha256(user_key.encode()).hexdigest()
-        hashed_correct = hashlib.sha256(correct_key.encode()).hexdigest()
-
-        if hashed_input == hashed_correct:
-            st.success("Authentication Successful")
+        if st.session_state.auth_attempts >= MAX_AUTH_ATTEMPTS:
+            st.error("Too many failed attempts. Please try again later.")
+            logger.warning("Rate limit reached for authentication attempts.")
 
         else:
-            st.error("Access Denied")
+            hashed_input = hashlib.sha256(user_key.encode()).hexdigest()
+
+            if hmac.compare_digest(hashed_input, SYSTEM_KEY_HASH):
+                st.session_state.auth_attempts = 0
+                st.success("Authentication Successful")
+            else:
+                st.session_state.auth_attempts += 1
+                remaining = MAX_AUTH_ATTEMPTS - st.session_state.auth_attempts
+                st.error(f"Access Denied. {remaining} attempts remaining.")
 
     st.subheader("Energy Data Anomaly Detection")
 
-    energy_value = st.number_input("Incoming Energy Data (kW)", 0)
+    energy_value = st.number_input(
+        "Incoming Energy Data (kW)", min_value=0.0, max_value=10000.0, value=0.0
+    )
 
     if st.button("Check Data Integrity"):
 
-        if energy_value > 1000:
-            st.warning("⚠ Suspicious Energy Data Detected")
-
+        if energy_value < 0:
+            st.error("Invalid reading: energy value cannot be negative.")
+        elif energy_value > 1000:
+            st.warning("⚠ Suspicious Energy Data Detected — possible injection or sensor fault.")
         else:
             st.success("Energy Data Normal")
 
