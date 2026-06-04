@@ -15,6 +15,8 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_squared_error
 from data_simulator import generate_data
 from anomaly_detection import detect_anomaly
+from utils.grid_data_generator import generate_grid_data as gen_grid
+from utils.anomaly_utils import classify_grid_issue, compute_risk_score
 
 st.set_page_config(page_title="AI Smart Energy System", layout="wide")
 
@@ -223,14 +225,18 @@ with tab6:
     st.header("🛰 Smart Grid Cyber Attack & Fault Simulation")
 
     # ---------------- GRID NODES ----------------
-    nodes = ["Solar Plant", "Battery Storage", "Substation", "City Load"]
+    grid_nodes = ["Solar Plant", "Battery Storage", "Substation", "City Load"]
 
-    df = pd.DataFrame({
-        "Node": nodes,
-        "Power_Usage": np.random.normal(100, 15, 4),
-        "Voltage": np.random.normal(220, 5, 4),
-        "Frequency": np.random.normal(50, 0.3, 4)
-    })
+    df = gen_grid(
+        nodes=grid_nodes,
+        num_samples=4,
+        include_frequency=True,
+        params={
+            "Power_Usage": {"mean": 100, "std": 15},
+            "Voltage": {"mean": 220, "std": 5},
+            "Frequency": {"mean": 50, "std": 0.3},
+        },
+    )
 
     # ---------------- ATTACK / FAULT SIMULATOR ----------------
     st.subheader("⚡ Attack & Fault Simulator")
@@ -272,34 +278,13 @@ with tab6:
 
 
     # ---------------- ANOMALY CLASSIFIER ----------------
-    def detect_issue(row):
-
-        if row["Power_Usage"] > 150:
-            return "🚨 Cyber Attack: Power Spike"
-
-        elif row["Voltage"] > 240:
-            return "🚨 Cyber Attack: Voltage Manipulation"
-
-        elif row["Frequency"] > 52:
-            return "🚨 Cyber Attack: Frequency Attack"
-
-        elif row["Voltage"] < 180 and row["Power_Usage"] < 60:
-            return "⚙️ Physical Grid Fault"
-
-        else:
-            return "Normal"
-
-    df["Status"] = df.apply(detect_issue, axis=1)
+    df["Status"] = df.apply(classify_grid_issue, axis=1)
 
     # ---------------- AI FAILURE PREDICTION ----------------
 
     st.subheader("⚠ AI Grid Risk Prediction")
 
-    df["Risk_Score"] = (
-    	abs(df["Voltage"] - 220) +
-    	abs(df["Frequency"] - 50) +
-    	abs(df["Power_Usage"] - 100)
-    ) / 10
+    df["Risk_Score"] = compute_risk_score(df)
 
     for index, row in df.iterrows():
     	if row["Risk_Score"] > 6:

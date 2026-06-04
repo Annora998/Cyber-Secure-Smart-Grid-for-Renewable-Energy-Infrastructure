@@ -1,7 +1,6 @@
+from utils.anomaly_utils import detect_anomaly_simple
+
+
 def detect_anomaly(power):
-
-    if power > 140 or power < 60:
-        return "⚠️ Possible Attack"
-
-    else:
-        return "Normal"
+    """Threshold-based anomaly check on a single power reading."""
+    return detect_anomaly_simple(power, low=60, high=140)
